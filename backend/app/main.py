@@ -25,11 +25,18 @@ async def lifespan(_app: FastAPI):
     init_db()
     cfg = get_settings()
     logger.info(
-        "Backend started | provider=%s | configured=%s | key=%s",
+        "Backend started | db=%s | provider=%s | configured=%s | key=%s",
+        cfg.database_backend,
         cfg.normalized_provider or "unconfigured",
         cfg.is_ai_configured,
         cfg.masked_key() or "none",
     )
+    if cfg.is_ephemeral_sqlite_on_render:
+        logger.warning(
+            "EPHEMERAL STORAGE WARNING: Running SQLite without a mounted persistent disk on Render. "
+            "All profiles, resumes, sessions, and transcripts WILL BE LOST on restart, redeploy, or spin-down. "
+            "Set DATABASE_URL to a durable PostgreSQL database (e.g., Neon Free)."
+        )
     yield
 
 

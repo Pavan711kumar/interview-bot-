@@ -114,11 +114,11 @@ See [docs/qa-checklist.md](docs/qa-checklist.md) for the complete status breakdo
 
 ---
 
-## Cloud Deployment (Vercel + Render)
+## Cloud Deployment (Vercel + Render Free + Neon Postgres)
 
-Deploy the **frontend on Vercel** (`frontend/vercel.json`) and the **backend on Render** (`render.yaml`) with persistent SQLite disk storage and WebSocket support. Do not deploy the backend to Vercel Serverless Functions (they lack persistent WebSockets and persistent SQLite storage).
+Deploy the **frontend on Vercel** (`frontend/vercel.json`) and the **backend on Render Free** (`render.yaml`) paired with a free external PostgreSQL database (recommended: **Neon Free**, 1 GB) for durable \$0/month storage. Do not rely on SQLite on Render Free (ephemeral filesystem wipes data on restart/redeploy) and do not deploy the backend to Vercel Serverless Functions (no persistent WebSockets).
 
-See [docs/deployment.md](docs/deployment.md) for step-by-step instructions, required environment variables, estimated monthly costs (~$7.25/mo on Render Starter + 1 GB disk), and troubleshooting.
+See [docs/deployment.md](docs/deployment.md) for exact settings, free-tier trade-offs, cold-start behavior, and optional paid upgrades.
 
 ---
 

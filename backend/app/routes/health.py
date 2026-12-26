@@ -21,6 +21,8 @@ def health_check(db: Session = Depends(get_db)):
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "connected" if db_ok else "error",
+        "database_backend": cfg.database_backend,
+        "ephemeral_storage_warning": cfg.is_ephemeral_sqlite_on_render,
         "ai_provider": cfg.normalized_provider or "unconfigured",
         "ai_configured": cfg.is_ai_configured,
         "ai_answer_model": cfg.ai_answer_model or "",

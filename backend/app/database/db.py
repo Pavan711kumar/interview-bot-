@@ -20,17 +20,31 @@ def _ensure_sqlite_dir(database_url: str) -> None:
             Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
 
 
+def build_engine_kwargs(url: str) -> dict:
+    """Build SQLAlchemy create_engine kwargs tailored for SQLite or Neon/PostgreSQL."""
+    is_sqlite = url.startswith("sqlite")
+    if is_sqlite:
+        return {"connect_args": {"check_same_thread": False}, "future": True}
+
+    connect_args: dict = {}
+    if url.startswith("postgresql+psycopg://"):
+        # Disable automatic prepared statements so PgBouncer transaction poolers
+        # (such as Neon's "-pooler" endpoint) never hit DuplicatePreparedStatement.
+        connect_args["prepare_threshold"] = None
+    return {
+        "connect_args": connect_args,
+        "pool_pre_ping": True,
+        # Recycle pooled SSL connections so serverless Postgres (e.g., Neon) wakes cleanly
+        "pool_recycle": 300,
+        "future": True,
+    }
+
+
 def create_db_engine(database_url: str | None = None):
     url = database_url or get_settings().normalized_database_url
     _ensure_sqlite_dir(url)
     is_sqlite = url.startswith("sqlite")
-    connect_args = {"check_same_thread": False} if is_sqlite else {}
-    eng = create_engine(
-        url,
-        connect_args=connect_args,
-        pool_pre_ping=not is_sqlite,
-        future=True,
-    )
+    eng = create_engine(url, **build_engine_kwargs(url))
 
     if is_sqlite:
         @event.listens_for(eng, "connect")

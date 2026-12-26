@@ -52,11 +52,31 @@ class Settings(BaseSettings):
     @property
     def normalized_database_url(self) -> str:
         url = self.database_url.strip()
+        if not url:
+            return f"sqlite:///{(ROOT_DIR / 'data' / 'interview_assistant.db').as_posix()}"
         if url.startswith("postgres://"):
             return url.replace("postgres://", "postgresql+psycopg://", 1)
         if url.startswith("postgresql://"):
             return url.replace("postgresql://", "postgresql+psycopg://", 1)
         return url
+
+    @property
+    def database_backend(self) -> str:
+        url = self.normalized_database_url.lower()
+        if url.startswith("postgresql"):
+            return "postgresql"
+        if url.startswith("sqlite"):
+            return "sqlite"
+        return "other"
+
+    @property
+    def is_ephemeral_sqlite_on_render(self) -> bool:
+        import os
+        on_render = os.environ.get("RENDER", "").strip().lower() == "true"
+        if not on_render or self.database_backend != "sqlite":
+            return False
+        # Treat SQLite as persistent only if explicitly placed on a mounted disk (e.g. /var/data)
+        return "/var/data/" not in self.normalized_database_url
 
     @property
     def origins_list(self) -> List[str]:

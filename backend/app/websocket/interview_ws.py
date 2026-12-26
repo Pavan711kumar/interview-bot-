@@ -345,13 +345,13 @@ class LiveInterviewCoordinator:
                 session_id=self.session_id,
                 question_text=safe_q,
                 normalized_question=normalize_text_for_dedup(safe_q)[:500],
-                question_type=question_type,
-                detection_method=detection_method,
+                question_type=question_type[:50],
+                detection_method=detection_method[:40],
                 confidence=confidence,
                 is_follow_up=is_follow_up,
-                source=source,
+                source=source[:30],
                 answer_text="",
-                answer_format=fmt,
+                answer_format=fmt[:40],
                 relevant_resume_points=relevant_points,
                 keywords=[],
                 detection_latency_ms=detection_latency_ms,
@@ -411,7 +411,7 @@ class LiveInterviewCoordinator:
                 if qa:
                     qa.answer_text = full_answer
                     qa.keywords = keywords
-                    qa.model_used = model_used
+                    qa.model_used = model_used[:120]
                     qa.first_token_latency_ms = first_token_ms
                     qa.total_latency_ms = total_ms
                     qa.status = "ready"
@@ -455,10 +455,10 @@ class LiveInterviewCoordinator:
         elif mtype == "config":
             if isinstance(message.get("sample_rate"), int):
                 self.sample_rate = max(8000, min(48000, message["sample_rate"]))
-            if isinstance(message.get("language"), str):
-                self.language = message["language"]
-            if isinstance(message.get("answer_format"), str):
-                self.answer_format = message["answer_format"]
+            if isinstance(message.get("language"), str) and message["language"].strip():
+                self.language = message["language"].strip()[:20]
+            if isinstance(message.get("answer_format"), str) and message["answer_format"].strip():
+                self.answer_format = message["answer_format"].strip()[:40]
             if isinstance(message.get("vad_threshold"), (int, float)):
                 self.vad_threshold = max(0.002, min(0.2, float(message["vad_threshold"])))
             if isinstance(message.get("silence_ms_to_finalize"), int):
@@ -481,7 +481,7 @@ class LiveInterviewCoordinator:
         elif mtype == "manual_question":
             q_text = str(message.get("question") or "").strip()
             fmt = str(message.get("answer_format") or self.answer_format)
-            source = str(message.get("source") or "manual")
+            source = str(message.get("source") or "manual").strip()[:30] or "manual"
             if q_text:
                 await self._trigger_question_answer(
                     question_text=q_text,

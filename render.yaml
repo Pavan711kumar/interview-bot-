@@ -1,38 +1,41 @@
-# Render Blueprint — Mock Interview AI Assistant Backend
-# Supports FastAPI + persistent WebSockets + SQLite on a persistent disk.
+# Render Blueprint — Mock Interview AI Assistant Backend ($0 Free Tier Setup)
 #
-# Cost note:
-# - Starter web service (~$7/month) + 1 GB persistent disk (~$0.25/month) = ~$7.25/month
-# - Free web services sleep after 15 min inactivity and CANNOT attach persistent disks.
-# - Do NOT commit real API keys here; set sync: false variables in the Render Dashboard.
+# Architecture:
+# - Render Free Web Service ($0/month): Supports FastAPI + WebSockets.
+# - IMPORTANT: Render Free CANNOT attach persistent disks and uses an EPHEMERAL
+#   filesystem. Any local SQLite file is WIPED on restart, redeploy, or spin-down.
+# - To persist profiles, resumes, sessions, and transcripts at $0/month, set
+#   DATABASE_URL to an external free PostgreSQL database (recommended: Neon Free,
+#   1 GB storage, auto-suspends after 5 min idle and auto-wakes without deleting data).
+# - Avoid Render Free Postgres for long-term data: it expires and deletes after 30 days.
+# - Render Free Web Service sleeps after 15 min inactivity (~30-60s cold start on wake)
+#   and workspaces share 750 free instance hours/month.
+# - Do NOT commit real secrets here; set sync: false variables in the Render Dashboard.
 
 services:
   - type: web
     name: mock-interview-ai-backend
     runtime: python
     rootDir: backend
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
-    disk:
-      name: interview-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.10"
-      # Four slashes = absolute path /var/data/interview_assistant.db on the persistent disk.
-      # To migrate to PostgreSQL later, replace DATABASE_URL and install psycopg[binary].
-      - key: DATABASE_URL
-        value: sqlite:////var/data/interview_assistant.db
       - key: DEBUG
         value: "false"
       - key: MAX_RESUME_SIZE_MB
         value: "5"
       - key: RATE_LIMIT_REQUESTS_PER_MIN
         value: "120"
-      # Enter these manually in Render -> Environment (no trailing slash on ALLOWED_ORIGINS):
+      # REQUIRED for durable storage on Render Free (secret connection string):
+      # Paste your Neon (or Supabase) PostgreSQL URL here in Render -> Environment.
+      # Leaving DATABASE_URL unset falls back to EPHEMERAL SQLite (data loss on restart).
+      - key: DATABASE_URL
+        sync: false
+      # Enter these manually in Render -> Environment (no trailing slash needed):
       - key: ALLOWED_ORIGINS
         sync: false
       - key: AI_PROVIDER
