@@ -132,3 +132,12 @@ class QuestionAnswer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     session: Mapped[InterviewSession] = relationship(back_populates="qa_items")
+
+
+class RevokedToken(Base):
+    """Persistent JTI revocation table so sign-out survives restarts / Render Free sleep."""
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True, nullable=False)

@@ -1,14 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database.db import Base, get_db
 from app.main import app
+import app.websocket.interview_ws as ws_mod
 
 
-def _make_test_client():
+def _make_test_env():
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -25,7 +27,12 @@ def _make_test_client():
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    return TestClient(app)
+    return TestClient(app), TestingSession
+
+
+def _make_test_client():
+    client, _ = _make_test_env()
+    return client
 
 
 def test_health_and_settings_endpoints():
@@ -127,16 +134,20 @@ def test_full_profile_resume_session_lifecycle():
         app.dependency_overrides.clear()
 
 
-def test_ws_rejects_missing_or_bad_token():
-    client = _make_test_client()
+def test_ws_rejects_missing_or_bad_token(monkeypatch):
+    client, TestingSession = _make_test_env()
+    monkeypatch.setattr(ws_mod, "SessionLocal", TestingSession)
     try:
         sess = client.post(
             "/api/sessions",
             json={"title": "WS Auth Test", "consent_confirmed": True},
         )
+        assert sess.status_code == 201
         session_id = sess.json()["id"]
-        with pytest.raises(Exception):
-            with client.websocket_connect(f"/ws/interview/{session_id}?token=invalid"):
-                pass
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect(f"/ws/interview/{session_id}?token=invalid") as ws:
+                ws.receive_json()
+        assert exc_info.value.code == 4401
+        assert exc_info.value.reason == "Invalid or missing WebSocket session token."
     finally:
         app.dependency_overrides.clear()

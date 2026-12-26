@@ -20,7 +20,7 @@ import { EmptyState } from '../components/EmptyState';
 import { RichAnswerText } from '../components/RichAnswerText';
 import { StatusBadge } from '../components/StatusBadge';
 import { WaveformCanvas } from '../components/WaveformCanvas';
-import { api, buildWsUrl } from '../services/api';
+import { api, buildWsUrl, clearAuthToken, getAuthToken } from '../services/api';
 import type {
   AIStatus,
   AnswerFormat,
@@ -36,6 +36,8 @@ interface LiveInterviewPageProps {
   session: InterviewSession | null;
   resume: ResumeItem | null;
   aiStatus: AIStatus | null;
+  authRequired?: boolean;
+  onUnauthorized?: () => void;
   onGoToSetup: () => void;
   onSessionStopped: (sessionId: string) => void;
   onLiveStateChange: (active: boolean) => void;
@@ -45,6 +47,8 @@ export function LiveInterviewPage({
   session,
   resume,
   aiStatus,
+  authRequired = false,
+  onUnauthorized,
   onGoToSetup,
   onSessionStopped,
   onLiveStateChange,
@@ -115,6 +119,10 @@ export function LiveInterviewPage({
       },
       onError: () => {
         setWsConnected(false);
+      },
+      onUnauthorized: () => {
+        clearAuthToken();
+        onUnauthorized?.();
       },
       onEvent: (ev) => {
         const type = ev.type;
@@ -222,7 +230,7 @@ export function LiveInterviewPage({
           setStatus('error');
         }
       },
-    });
+    }, { accessToken: getAuthToken(), authRequired });
     client.connect();
     wsRef.current = client;
 

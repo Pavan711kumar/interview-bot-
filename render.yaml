@@ -19,17 +19,29 @@ services:
     rootDir: backend
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.10"
+      # Production mode forces fail-closed authentication on all data routes & WebSockets.
+      - key: APP_ENV
+        value: "production"
+      - key: AUTH_SESSION_TTL_HOURS
+        value: "12"
       - key: DEBUG
         value: "false"
       - key: MAX_RESUME_SIZE_MB
         value: "5"
       - key: RATE_LIMIT_REQUESTS_PER_MIN
         value: "120"
+      # REQUIRED (secret): Strong password (min 8 chars; recommend 20+ random chars).
+      # Backend fails closed (HTTP 503 / WS 4503) until set!
+      - key: APP_ACCESS_PASSWORD
+        sync: false
+      # Optional (secret): Dedicated HMAC signing secret (e.g. random 32+ char hex).
+      - key: APP_AUTH_SECRET
+        sync: false
       # REQUIRED for durable storage on Render Free (secret connection string):
       # Paste your Neon (or Supabase) PostgreSQL URL here in Render -> Environment.
       # Leaving DATABASE_URL unset falls back to EPHEMERAL SQLite (data loss on restart).

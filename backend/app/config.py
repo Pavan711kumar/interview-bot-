@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List
@@ -18,6 +19,12 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    # Environment & Single-User Access Control (NEVER exposed to frontend)
+    app_env: str = Field(default="development", alias="APP_ENV")
+    app_access_password: str = Field(default="", alias="APP_ACCESS_PASSWORD")
+    app_auth_secret: str = Field(default="", alias="APP_AUTH_SECRET")
+    auth_session_ttl_hours: int = Field(default=12, alias="AUTH_SESSION_TTL_HOURS")
 
     # AI Provider configuration (never exposed to frontend)
     ai_provider: str = Field(default="", alias="AI_PROVIDER")
@@ -70,8 +77,31 @@ class Settings(BaseSettings):
         return "other"
 
     @property
+    def is_production(self) -> bool:
+        env = self.app_env.strip().lower()
+        on_render = os.environ.get("RENDER", "").strip().lower() == "true"
+        return env in ("production", "prod") or on_render
+
+    @property
+    def auth_configured(self) -> bool:
+        pwd_ok = len(self.app_access_password.strip()) >= 8
+        secret = self.app_auth_secret.strip()
+        secret_ok = (not secret) or len(secret) >= 16
+        return pwd_ok and secret_ok
+
+    @property
+    def auth_required(self) -> bool:
+        # Always fail closed in production/Render; also enforce locally whenever a password is set.
+        return self.is_production or bool(self.app_access_password.strip())
+
+    @property
+    def clamped_auth_ttl_seconds(self) -> int:
+        raw = 12 if self.auth_session_ttl_hours is None else int(self.auth_session_ttl_hours)
+        hours = max(1, min(168, raw))
+        return hours * 3600
+
+    @property
     def is_ephemeral_sqlite_on_render(self) -> bool:
-        import os
         on_render = os.environ.get("RENDER", "").strip().lower() == "true"
         if not on_render or self.database_backend != "sqlite":
             return False
@@ -80,7 +110,11 @@ class Settings(BaseSettings):
 
     @property
     def origins_list(self) -> List[str]:
-        return [o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()]
+        raw = [o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip()]
+        if self.is_production:
+            # Never allow wildcard CORS in production
+            return [o for o in raw if o != "*"]
+        return raw
 
     @property
     def max_resume_bytes(self) -> int:

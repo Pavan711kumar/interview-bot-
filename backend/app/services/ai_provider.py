@@ -9,6 +9,7 @@ Never logs or returns the full API key.
 import base64
 import json
 import logging
+import re
 from typing import Any, AsyncIterator
 
 import httpx
@@ -142,8 +143,15 @@ def _require_configured(settings: Settings) -> str:
     return provider
 
 
+def _normalize_model_id(provider: str, model: str) -> str:
+    cleaned = model.strip()
+    if provider == "gemini":
+        cleaned = re.sub(r"^models/", "", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def get_answer_model(settings: Settings) -> str:
-    model = settings.ai_answer_model.strip()
+    model = _normalize_model_id(settings.normalized_provider, settings.ai_answer_model)
     if model:
         return model
     meta = PROVIDER_META.get(settings.normalized_provider, {})
@@ -152,7 +160,7 @@ def get_answer_model(settings: Settings) -> str:
 
 
 def get_transcription_model(settings: Settings) -> str:
-    model = settings.ai_transcription_model.strip()
+    model = _normalize_model_id(settings.normalized_provider, settings.ai_transcription_model)
     if model:
         return model
     meta = PROVIDER_META.get(settings.normalized_provider, {})

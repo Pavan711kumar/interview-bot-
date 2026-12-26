@@ -60,22 +60,33 @@ Raw meeting audio and diagnostic `MediaRecorder` recordings are **never** saved 
    - **Disk:** **None** *(Render Free does not allow persistent disks)*
 3. Set these **Environment Variables** in Render:
 
-   | Key | Value |
-   | --- | --- |
-   | `PYTHON_VERSION` | `3.12.10` |
-   | `DEBUG` | `false` |
-   | `MAX_RESUME_SIZE_MB` | `5` |
-   | `RATE_LIMIT_REQUESTS_PER_MIN` | `120` |
-   | `DATABASE_URL` | *(secret)* Your Neon Postgres connection string |
-   | `ALLOWED_ORIGINS` | `https://<your-frontend>.vercel.app` |
-   | `AI_PROVIDER` | `groq`, `openai`, `gemini`, or `anthropic` |
-   | `AI_API_KEY` | *(secret)* A fresh, valid API key *(rotate the earlier Gemini key that returned HTTP 401)* |
-   | `AI_ANSWER_MODEL` | Exact model ID (e.g., `llama-3.3-70b-versatile`, `gpt-4o-mini`, `gemini-2.5-flash`) |
-   | `AI_TRANSCRIPTION_MODEL` | Exact STT model ID (e.g., `whisper-large-v3-turbo`, `gpt-transcribe`, `gemini-2.5-flash`) |
+   | Key | Secret? | Value |
+   | --- | --- | --- |
+   | `PYTHON_VERSION` | No | `3.12.10` |
+   | `APP_ENV` | No | `production` *(forces fail-closed auth)* |
+   | `AUTH_SESSION_TTL_HOURS` | No | `12` *(1–168)* |
+   | `DEBUG` | No | `false` |
+   | `MAX_RESUME_SIZE_MB` | No | `5` |
+   | `RATE_LIMIT_REQUESTS_PER_MIN` | No | `120` |
+   | `APP_ACCESS_PASSWORD` | **Yes** | Strong passphrase (min 8 chars; recommend 20+ random chars). **Required** — backend fails closed (HTTP `503` / WS `4503`) until set. |
+   | `APP_AUTH_SECRET` | **Yes** *(optional)* | Dedicated 32+ char random HMAC signing secret. If omitted, derived from `APP_ACCESS_PASSWORD`. |
+   | `DATABASE_URL` | **Yes** | Your Neon Postgres connection string *(if omitted, falls back to ephemeral SQLite and triggers warnings!)* |
+   | `ALLOWED_ORIGINS` | No | `https://<your-frontend>.vercel.app` |
+   | `AI_PROVIDER` | No | `gemini`, `groq`, `openai`, or `anthropic` |
+   | `AI_API_KEY` | **Yes** | A fresh, valid API key *(rotate the earlier Gemini key that returned HTTP 401)* |
+   | `AI_ANSWER_MODEL` | No | Exact model ID (e.g., `gemini-2.5-flash`, `llama-3.3-70b-versatile`, `gpt-4o-mini`) |
+   | `AI_TRANSCRIPTION_MODEL` | No | Exact STT model ID (e.g., `gemini-2.5-flash`, `whisper-large-v3-turbo`, `gpt-transcribe`) |
+
+   **Google Gemini Integration Reference:**
+   - **Non-secret settings:** `AI_PROVIDER=gemini` *(not `google`)*, `AI_ANSWER_MODEL=gemini-2.5-flash`, `AI_TRANSCRIPTION_MODEL=gemini-2.5-flash` *(or `gemini-transcribe-1` if enabled for your key; any accidental leading `models/` prefix is stripped automatically).*
+   - **User-entered secret:** `AI_API_KEY` — created in Google AI Studio (`aistudio.google.com/apikey`), sent server-side via the `x-goog-api-key` HTTP header (never in URL query strings, frontend JS, or Git).
+   - **Endpoints used:** `GET /v1beta/models`, `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`, `POST /v1beta/models/{model}:generateContent` (inline base64 `audio/wav` for chunked STT; note: live Gemini 2.5 Flash thinking-token budget against `maxOutputTokens: 400` has not yet been tested live).
+   - **Security hardening notes:** In production (`APP_ENV=production` / `RENDER=true`), `/docs`, `/redoc`, and `/openapi.json` are disabled, wildcard `ALLOWED_ORIGINS=*` is stripped, CORS disables credentials (`Bearer` auth only), logout revocations persist in SQL (`revoked_tokens`), and Render client IPs use the rightmost `X-Forwarded-For` address appended by Render's ingress. Consider adding a strict `Content-Security-Policy` in `frontend/vercel.json` once your final Render backend URL is fixed.
 
 4. Deploy and check `GET https://<your-backend>.onrender.com/api/health`:
-   - Confirm `status: "ok"`, `database: "connected"`, `database_backend: "postgresql"`, and `ephemeral_storage_warning: false`.
-   - *(If `database_backend` is `"sqlite"` and `ephemeral_storage_warning` is `true`, your data WILL be wiped on restart/redeploy.)*
+   - Confirm `status: "ok"`, `database: "connected"`, `database_backend: "postgresql"`, `ephemeral_storage_warning: false`, `auth_required: true`, and `auth_configured: true`.
+   - *(If `auth_configured` is `false`, all protected HTTP routes return `503` and WebSockets close with `4503` until `APP_ACCESS_PASSWORD` is configured.)*
+   - *(Never put `APP_ACCESS_PASSWORD`, `APP_AUTH_SECRET`, `DATABASE_URL`, or `AI_API_KEY` in Vercel.)*
 
 ### Step 3: Configure Frontend on Vercel
 1. Open your **frontend** Vercel project → **Settings → General**:

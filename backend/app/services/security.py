@@ -1,16 +1,20 @@
-"""Security utilities: token hashing, secret redaction, input guards, and rate limiting."""
+"""Security utilities: token hashing, secret redaction, input guards, and bounded rate limiting."""
 
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from typing import Deque
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, status
+from starlette.requests import HTTPConnection
 
 from app.config import get_settings
+
+_MAX_RATE_LIMIT_CLIENTS = 2048
 
 
 def generate_ws_token() -> tuple[str, str]:
@@ -31,18 +35,21 @@ def verify_token(raw_token: str | None, stored_hash: str) -> bool:
 
 
 def redact_secrets(text: str, extra_secrets: list[str] | None = None) -> str:
-    """Redact API keys and bearer tokens from logs and error messages."""
+    """Redact API keys, auth passwords, session tokens, and bearer headers from logs/errors."""
     if not text:
         return text
     out = text
+    cfg = get_settings()
     secrets_to_hide = list(extra_secrets or [])
-    configured_key = get_settings().ai_api_key.strip()
-    if configured_key:
-        secrets_to_hide.append(configured_key)
+    for val in (cfg.ai_api_key, cfg.app_access_password, cfg.app_auth_secret):
+        cleaned = (val or "").strip()
+        if cleaned:
+            secrets_to_hide.append(cleaned)
     for sec in secrets_to_hide:
-        if sec and len(sec) >= 6:
+        if sec and len(sec) >= 4:
             out = out.replace(sec, "[REDACTED]")
     out = re.sub(r"(Bearer\s+)[A-Za-z0-9._\-]+", r"\1[REDACTED]", out, flags=re.IGNORECASE)
+    out = re.sub(r"\bv1\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b", "[REDACTED_TOKEN]", out)
     out = re.sub(r"(sk-[A-Za-z0-9_\-]{10,})", "[REDACTED]", out)
     out = re.sub(r"(gsk_[A-Za-z0-9_\-]{10,})", "[REDACTED]", out)
     out = re.sub(r"(AIza[0-9A-Za-z_\-]{15,})", "[REDACTED]", out)
@@ -63,18 +70,50 @@ def sanitize_untrusted_text(text: str, max_chars: int = 12000) -> str:
     return cleaned[:max_chars].strip()
 
 
-class InMemoryRateLimiter:
-    """Simple sliding-window per-client rate limiter for API endpoints."""
+def get_client_ip(connection: HTTPConnection) -> str:
+    """Extract client IP safely behind Render's reverse proxy.
 
-    def __init__(self) -> None:
-        self._buckets: dict[str, Deque[float]] = defaultdict(deque)
+    On Render (RENDER=true), the rightmost entry of X-Forwarded-For is appended
+    by Render's ingress proxy and cannot be spoofed by clients. Elsewhere we use
+    the direct TCP peer address.
+    """
+    on_render = os.environ.get("RENDER", "").strip().lower() == "true"
+    if on_render:
+        xff = connection.headers.get("x-forwarded-for", "")
+        if xff:
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1][:64]
+    return connection.client.host if connection.client else "unknown"
+
+
+class InMemoryRateLimiter:
+    """Bounded sliding-window per-client rate limiter for API & WS handshakes."""
+
+    def __init__(self, max_clients: int = _MAX_RATE_LIMIT_CLIENTS) -> None:
+        self.max_clients = max_clients
+        self._buckets: OrderedDict[str, Deque[float]] = OrderedDict()
+
+    def _evict_inactive(self, now: float) -> None:
+        window_start = now - 60.0
+        stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] < window_start]
+        for k in stale:
+            self._buckets.pop(k, None)
+        while len(self._buckets) >= self.max_clients:
+            self._buckets.popitem(last=False)
 
     def check(self, client_key: str, limit_per_min: int) -> None:
         now = time.monotonic()
         window_start = now - 60.0
-        bucket = self._buckets[client_key]
+        if client_key not in self._buckets and len(self._buckets) >= self.max_clients:
+            self._evict_inactive(now)
+        bucket = self._buckets.get(client_key)
+        if bucket is None:
+            bucket = deque()
+            self._buckets[client_key] = bucket
         while bucket and bucket[0] < window_start:
             bucket.popleft()
+        self._buckets.move_to_end(client_key)
         if len(bucket) >= limit_per_min:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -82,13 +121,17 @@ class InMemoryRateLimiter:
             )
         bucket.append(now)
 
+    def clear(self) -> None:
+        self._buckets.clear()
+
 
 rate_limiter = InMemoryRateLimiter()
 
 
-async def enforce_rate_limit(request: Request) -> None:
-    # Skip health, root status, & OPTIONS
-    if request.method == "OPTIONS" or request.url.path in ("/api/health", "/"):
-        return
-    client_ip = request.client.host if request.client else "unknown"
-    rate_limiter.check(client_ip, get_settings().rate_limit_requests_per_min)
+async def enforce_rate_limit(connection: HTTPConnection) -> None:
+    # Skip health, root status, & CORS preflight OPTIONS
+    if connection.scope.get("type") == "http":
+        method = connection.scope.get("method", "")
+        if method == "OPTIONS" or connection.url.path in ("/api/health", "/"):
+            return
+    rate_limiter.check(get_client_ip(connection), get_settings().rate_limit_requests_per_min)

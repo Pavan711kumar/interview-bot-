@@ -5,6 +5,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  LogOut,
   Moon,
   PlayCircle,
   Settings,
@@ -29,6 +30,8 @@ interface LayoutProps {
   onToggleTheme: () => void;
   aiStatus: AIStatus | null;
   liveActive?: boolean;
+  showSignOut?: boolean;
+  onSignOut?: () => void;
   children: ReactNode;
 }
 
@@ -49,6 +52,8 @@ export function Layout({
   onToggleTheme,
   aiStatus,
   liveActive,
+  showSignOut,
+  onSignOut,
   children,
 }: LayoutProps) {
   const aiReady = aiStatus?.configured && aiStatus?.validation_status === 'valid';
@@ -126,6 +131,16 @@ export function Layout({
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
           </button>
+
+          {showSignOut && onSignOut && (
+            <button
+              onClick={onSignOut}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-rose-500/30 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -152,6 +167,16 @@ export function Layout({
                 <Icon className="h-4 w-4" />
               </button>
             ))}
+            {showSignOut && onSignOut && (
+              <button
+                onClick={onSignOut}
+                title="Sign Out"
+                aria-label="Sign Out"
+                className="rounded-lg p-2 text-rose-500 hover:bg-rose-500/10"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </header>
 

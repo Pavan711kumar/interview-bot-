@@ -1,6 +1,7 @@
 import type {
   AIStatus,
   AnswerFormat,
+  AuthStatus,
   InterviewSession,
   InterviewSessionDetail,
   LanguageCode,
@@ -10,17 +11,54 @@ import type {
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const AUTH_TOKEN_KEY = 'mia_auth_token';
+
+let onUnauthorized: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+export function getAuthToken(): string | null {
+  try {
+    return sessionStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    sessionStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers || {}),
     },
   });
 
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      clearAuthToken();
+      onUnauthorized?.();
+    }
     let message = `Request failed (${res.status})`;
     try {
       const data = await res.json();
@@ -43,11 +81,21 @@ export const api = {
   health: () => request<{
     status: string;
     database: string;
+    database_backend: string;
+    ephemeral_storage_warning: boolean;
+    auth_required: boolean;
+    auth_configured: boolean;
     ai_provider: string;
     ai_configured: boolean;
-    ai_answer_model: string;
-    ai_transcription_model: string;
   }>('/api/health'),
+
+  authStatus: () => request<AuthStatus>('/api/auth/status'),
+  login: (password: string) =>
+    request<{ access_token: string; token_type: string; expires_in: number }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  logout: () => request<{ status: string }>('/api/auth/logout', { method: 'POST' }),
 
   getAIStatus: () => request<AIStatus>('/api/settings/ai-status'),
   deleteAllData: () => request<{ status: string; message: string }>('/api/settings/all-data?confirm=DELETE_ALL', { method: 'DELETE' }),

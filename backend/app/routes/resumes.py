@@ -22,13 +22,22 @@ async def upload_resume(
 ):
     cfg = get_settings()
     safe_name = sanitize_filename(file.filename or "resume.txt")
-    content = await file.read()
-
-    if len(content) > cfg.max_resume_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"Resume exceeds maximum allowed size of {cfg.max_resume_size_mb} MB.",
-        )
+    # Read incrementally to avoid exhausting RAM on oversized uploads (e.g., 512 MB Render Free)
+    chunks: list[bytes] = []
+    total_read = 0
+    limit = cfg.max_resume_bytes
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > limit:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Resume exceeds maximum allowed size of {cfg.max_resume_size_mb} MB.",
+            )
+        chunks.append(chunk)
+    content = b"".join(chunks)
 
     if profile_id:
         if not db.get(StudentProfile, profile_id):

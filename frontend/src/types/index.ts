@@ -136,6 +136,12 @@ export interface InterviewSessionDetail extends InterviewSession {
   qa_items: QuestionAnswerItem[];
 }
 
+export interface AuthStatus {
+  auth_required: boolean;
+  auth_configured: boolean;
+  authenticated: boolean;
+}
+
 export interface AIStatus {
   provider: string;
   configured: boolean;

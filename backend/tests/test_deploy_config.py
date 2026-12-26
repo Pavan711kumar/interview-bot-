@@ -93,6 +93,7 @@ def test_postgresql_ddl_compilation_for_all_tables():
         "interview_sessions",
         "transcript_segments",
         "question_answers",
+        "revoked_tokens",
     }
 
     ddls: dict[str, str] = {}

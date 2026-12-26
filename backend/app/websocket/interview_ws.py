@@ -4,8 +4,9 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Deque
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -20,6 +21,7 @@ from app.services.answer_generator import (
     stream_interview_answer,
 )
 from app.services.audio_utils import is_speech_frame, normalize_text_for_dedup, pcm16_duration_ms
+from app.services.auth import verify_access_token
 from app.services.question_detector import detect_question_hybrid
 from app.services.security import redact_secrets, sanitize_untrusted_text, verify_token
 from app.services.session_service import build_session_summary
@@ -67,6 +69,8 @@ class LiveInterviewCoordinator:
         self.active_answer_task: asyncio.Task | None = None
         self.stt_worker_task: asyncio.Task | None = None
         self.running = True
+        self.owner_access_token: str | None = None
+        self._manual_q_times: Deque[float] = deque()
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         async with self.send_lock:
@@ -479,6 +483,17 @@ class LiveInterviewCoordinator:
                 self.in_speech = False
                 self._enqueue_utterance(utterance, self.segment_start_ms)
         elif mtype == "manual_question":
+            now_mono = time.monotonic()
+            while self._manual_q_times and now_mono - self._manual_q_times[0] > 60.0:
+                self._manual_q_times.popleft()
+            if len(self._manual_q_times) >= 20:
+                await self.send_json({
+                    "type": "error",
+                    "code": "rate_limit",
+                    "message": "Too many manual questions in the last minute. Please wait briefly.",
+                })
+                return
+            self._manual_q_times.append(now_mono)
             q_text = str(message.get("question") or "").strip()
             fmt = str(message.get("answer_format") or self.answer_format)
             source = str(message.get("source") or "manual").strip()[:30] or "manual"
@@ -513,18 +528,70 @@ class LiveInterviewCoordinator:
             await self.send_json({"type": "session_stopped"})
 
 
+def _is_ws_origin_allowed(origin: str | None, allowed_origins: list[str]) -> bool:
+    # Non-browser clients may omit Origin; browsers always send Origin on WS handshakes.
+    if not origin:
+        return True
+    normalized = origin.strip().rstrip("/")
+    if "*" in allowed_origins:
+        return True
+    return normalized in allowed_origins
+
+
 @router.websocket("/ws/interview/{session_id}")
 async def interview_websocket(websocket: WebSocket, session_id: str):
+    cfg = get_settings()
+    # Accept first so uvicorn transmits explicit custom close codes (4403/4503/4401)
+    # instead of turning pre-accept closes into opaque HTTP 403 / browser code 1006.
+    await websocket.accept()
+
+    origin = websocket.headers.get("origin")
+    if not _is_ws_origin_allowed(origin, cfg.origins_list):
+        await websocket.close(code=4403, reason="Origin not allowed.")
+        return
+
+    if cfg.auth_required and not cfg.auth_configured:
+        await websocket.close(code=4503, reason="Server authentication is not configured.")
+        return
+
     token = websocket.query_params.get("token")
     coordinator = LiveInterviewCoordinator(websocket, session_id)
+
+    # When authentication is enabled, require a valid owner access token in the
+    # first JSON text frame BEFORE touching the DB, sending session metadata, or accepting audio.
+    if cfg.auth_required:
+        try:
+            first_msg = await asyncio.wait_for(websocket.receive(), timeout=5.0)
+        except (asyncio.TimeoutError, WebSocketDisconnect):
+            await websocket.close(code=4401, reason="Authentication handshake required.")
+            return
+        if first_msg.get("type") == "websocket.disconnect":
+            return
+        raw_text = first_msg.get("text")
+        if not isinstance(raw_text, str):
+            await websocket.close(code=4401, reason="Authentication handshake must be a JSON text frame.")
+            return
+        try:
+            auth_msg = json.loads(raw_text)
+        except json.JSONDecodeError:
+            await websocket.close(code=4401, reason="Authentication handshake required.")
+            return
+        access_token = (
+            auth_msg.get("access_token")
+            if isinstance(auth_msg, dict) and auth_msg.get("type") == "auth"
+            else None
+        )
+        if verify_access_token(access_token, settings=cfg) is None:
+            await websocket.close(code=4401, reason="Invalid or expired access token.")
+            return
+        coordinator.owner_access_token = str(access_token)
+
     ok, reason = coordinator._load_session_context(token)
     if not ok:
         await websocket.close(code=4401, reason=reason)
         return
 
-    await websocket.accept()
     await coordinator.start()
-    cfg = get_settings()
     await coordinator.send_json({
         "type": "connected",
         "session_id": session_id,
@@ -538,6 +605,10 @@ async def interview_websocket(websocket: WebSocket, session_id: str):
         while True:
             msg = await websocket.receive()
             if msg.get("type") == "websocket.disconnect":
+                break
+            # Re-check token revocation / expiry on live connections so logout takes effect immediately
+            if cfg.auth_required and verify_access_token(coordinator.owner_access_token, settings=cfg) is None:
+                await websocket.close(code=4401, reason="Session expired or signed out.")
                 break
             if "bytes" in msg and msg["bytes"] is not None:
                 await coordinator.handle_audio_chunk(msg["bytes"])

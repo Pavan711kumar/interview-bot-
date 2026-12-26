@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.database.db import init_db
-from app.routes import health, profiles, qa, resumes, sessions, settings as settings_route
+from app.routes import auth as auth_route, health, profiles, qa, resumes, sessions, settings as settings_route
+from app.services.auth import require_auth
 from app.services.security import enforce_rate_limit, redact_secrets
 from app.websocket.interview_ws import router as ws_router
 
@@ -25,12 +26,20 @@ async def lifespan(_app: FastAPI):
     init_db()
     cfg = get_settings()
     logger.info(
-        "Backend started | db=%s | provider=%s | configured=%s | key=%s",
+        "Backend started | env=%s | auth_required=%s | auth_configured=%s | db=%s | provider=%s | ai_configured=%s | key=%s",
+        "production" if cfg.is_production else "development",
+        cfg.auth_required,
+        cfg.auth_configured,
         cfg.database_backend,
         cfg.normalized_provider or "unconfigured",
         cfg.is_ai_configured,
         cfg.masked_key() or "none",
     )
+    if cfg.auth_required and not cfg.auth_configured:
+        logger.error(
+            "AUTH FAIL-CLOSED: Running in production/Render without APP_ACCESS_PASSWORD (min 8 chars). "
+            "All protected API endpoints and WebSockets will reject requests until configured."
+        )
     if cfg.is_ephemeral_sqlite_on_render:
         logger.warning(
             "EPHEMERAL STORAGE WARNING: Running SQLite without a mounted persistent disk on Render. "
@@ -49,6 +58,9 @@ app = FastAPI(
         "resume parsing, WebSocket audio transcription, question detection, "
         "and resume-grounded streaming AI answer generation."
     ),
+    docs_url=None if cfg.is_production else "/docs",
+    redoc_url=None if cfg.is_production else "/redoc",
+    openapi_url=None if cfg.is_production else "/openapi.json",
     lifespan=lifespan,
     dependencies=[Depends(enforce_rate_limit)],
 )
@@ -56,9 +68,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cfg.origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -66,10 +78,10 @@ app.add_middleware(
 async def global_exception_handler(_request, exc: Exception):
     safe_msg = redact_secrets(str(exc))
     logger.exception("Unhandled backend error: %s", safe_msg)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "An internal server error occurred.", "message": safe_msg[:200]},
-    )
+    body = {"detail": "An internal server error occurred."}
+    if get_settings().debug:
+        body["message"] = safe_msg[:200]
+    return JSONResponse(status_code=500, content=body)
 
 
 @app.get("/", tags=["health"])
@@ -82,9 +94,12 @@ def root_status():
 
 
 app.include_router(health.router)
-app.include_router(profiles.router)
-app.include_router(resumes.router)
-app.include_router(sessions.router)
-app.include_router(qa.router)
-app.include_router(settings_route.router)
+app.include_router(auth_route.router)
+
+_protected_deps = [Depends(require_auth)]
+app.include_router(profiles.router, dependencies=_protected_deps)
+app.include_router(resumes.router, dependencies=_protected_deps)
+app.include_router(sessions.router, dependencies=_protected_deps)
+app.include_router(qa.router, dependencies=_protected_deps)
+app.include_router(settings_route.router, dependencies=_protected_deps)
 app.include_router(ws_router)
