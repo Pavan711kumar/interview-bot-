@@ -120,6 +120,7 @@ def test_answer_prompts_require_first_person_resume_grounding():
         experience_level="Fresher",
     )
     assert "RESUME-FIRST GROUNDING" in sys_p
+    assert "SIMPLE ENGLISH ONLY" in sys_p
     assert "Smart Library API" in user_p
 
     # Raw text fallback reaches prompt even when structured_resume is empty
