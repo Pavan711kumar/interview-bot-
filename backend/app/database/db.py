@@ -21,12 +21,18 @@ def _ensure_sqlite_dir(database_url: str) -> None:
 
 
 def create_db_engine(database_url: str | None = None):
-    url = database_url or get_settings().database_url
+    url = database_url or get_settings().normalized_database_url
     _ensure_sqlite_dir(url)
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    eng = create_engine(url, connect_args=connect_args, future=True)
+    is_sqlite = url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    eng = create_engine(
+        url,
+        connect_args=connect_args,
+        pool_pre_ping=not is_sqlite,
+        future=True,
+    )
 
-    if url.startswith("sqlite"):
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()

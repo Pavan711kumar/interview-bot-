@@ -87,8 +87,8 @@ rate_limiter = InMemoryRateLimiter()
 
 
 async def enforce_rate_limit(request: Request) -> None:
-    # Skip health & OPTIONS
-    if request.method == "OPTIONS" or request.url.path == "/api/health":
+    # Skip health, root status, & OPTIONS
+    if request.method == "OPTIONS" or request.url.path in ("/api/health", "/"):
         return
     client_ip = request.client.host if request.client else "unknown"
     rate_limiter.check(client_ip, get_settings().rate_limit_requests_per_min)

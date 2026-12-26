@@ -9,7 +9,7 @@ import type {
   StudentProfile,
 } from '../types';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -132,10 +132,11 @@ export const api = {
 };
 
 export function buildWsUrl(sessionId: string, token: string): string {
-  const explicitBase = import.meta.env.VITE_WS_BASE_URL as string | undefined;
-  if (explicitBase) {
-    return `${explicitBase.replace(/\/$/, '')}/ws/interview/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`;
-  }
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws/interview/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`;
+  const explicitBase = (import.meta.env.VITE_WS_BASE_URL as string | undefined)?.trim();
+  const base = explicitBase
+    ? explicitBase.replace(/\/+$/, '')
+    : API_BASE
+    ? API_BASE.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://')
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+  return `${base}/ws/interview/${encodeURIComponent(sessionId)}?token=${encodeURIComponent(token)}`;
 }

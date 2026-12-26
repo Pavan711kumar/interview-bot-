@@ -65,6 +65,15 @@ async def global_exception_handler(_request, exc: Exception):
     )
 
 
+@app.get("/", tags=["health"])
+def root_status():
+    return {
+        "service": "Mock Interview AI Assistant API",
+        "status": "ok",
+        "health": "/api/health",
+    }
+
+
 app.include_router(health.router)
 app.include_router(profiles.router)
 app.include_router(resumes.router)
