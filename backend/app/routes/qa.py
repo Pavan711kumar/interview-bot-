@@ -51,6 +51,7 @@ async def detect_question(payload: QuestionDetectRequest):
 @router.post("/answers/generate", response_model=AnswerGenerateResponse)
 async def generate_answer(payload: AnswerGenerateRequest, db: Session = Depends(get_db)):
     structured_resume: dict | None = None
+    raw_resume_text = ""
     session_obj: InterviewSession | None = None
 
     if payload.session_id:
@@ -64,6 +65,7 @@ async def generate_answer(payload: AnswerGenerateRequest, db: Session = Depends(
         resume_obj = db.get(Resume, payload.resume_id)
         if resume_obj:
             structured_resume = resume_obj.structured_data
+            raw_resume_text = resume_obj.raw_text or ""
 
     t0 = time.perf_counter()
     chunks: list[str] = []
@@ -72,6 +74,7 @@ async def generate_answer(payload: AnswerGenerateRequest, db: Session = Depends(
         async for delta, model in stream_interview_answer(
             question=payload.question,
             structured_resume=structured_resume,
+            raw_resume_text=raw_resume_text,
             answer_format=payload.answer_format,
             target_role=payload.target_role,
             experience_level=payload.experience_level,

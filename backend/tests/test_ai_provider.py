@@ -50,3 +50,12 @@ def test_anthropic_stt_capability_honest():
     from app.services.ai_provider import PROVIDER_META
     assert PROVIDER_META["anthropic"]["supports_native_stt"] is False
     assert PROVIDER_META["anthropic"]["stt_mode"] == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_shared_http_client_reused_within_loop():
+    from app.services.ai_provider import _get_http_client
+    c1 = _get_http_client()
+    c2 = _get_http_client()
+    assert c1 is c2
+    assert not c1.is_closed

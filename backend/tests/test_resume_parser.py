@@ -91,3 +91,48 @@ def test_unsupported_extension_and_empty_rejected():
         extract_raw_text(b"hello", "resume.exe")
     with pytest.raises(ResumeExtractionError, match="empty"):
         extract_raw_text(b"", "resume.txt")
+
+
+def test_resume_context_falls_back_to_raw_text_when_structured_sparse():
+    raw = "Built CampusConnect messaging app using FastAPI, React, and PostgreSQL for 300 students."
+    summary_empty = build_resume_context_summary({}, raw_text=raw)
+    assert "CampusConnect" in summary_empty
+    assert "PostgreSQL" in summary_empty
+
+    summary_sparse = build_resume_context_summary({"technical_skills": ["Python"]}, raw_text=raw)
+    assert "Python" in summary_sparse
+    assert "CampusConnect" in summary_sparse
+
+
+def test_answer_prompts_require_first_person_resume_grounding():
+    from app.services.answer_generator import build_answer_prompts, find_relevant_resume_points
+
+    structured = {
+        "name": "Priya",
+        "technical_skills": ["Python", "FastAPI", "PostgreSQL"],
+        "projects": [{"title": "Smart Library API", "technologies": ["FastAPI"], "details": ["Built REST APIs"]}],
+    }
+    sys_p, user_p = build_answer_prompts(
+        question="What is REST API?",
+        structured_resume=structured,
+        answer_format="technical",
+        target_role="Backend Engineer",
+        experience_level="Fresher",
+    )
+    assert "RESUME-FIRST GROUNDING" in sys_p
+    assert "Smart Library API" in user_p
+
+    # Raw text fallback reaches prompt even when structured_resume is empty
+    _sys_p2, user_p2 = build_answer_prompts(
+        question="Tell me about yourself",
+        structured_resume={},
+        raw_resume_text="Developed ExpenseTracker with Django and SQLite.",
+        answer_format="quick",
+        target_role="Backend Engineer",
+        experience_level="Fresher",
+    )
+    assert "ExpenseTracker" in user_p2
+
+    # General question with no direct token match still surfaces active project
+    pts = find_relevant_resume_points("Give me a quick overview", structured)
+    assert any("Smart Library API" in p for p in pts)

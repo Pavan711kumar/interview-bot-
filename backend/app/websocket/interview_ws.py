@@ -43,13 +43,14 @@ class LiveInterviewCoordinator:
         self.target_role = "Software Engineer"
         self.experience_level = "Fresher / Entry-Level"
         self.structured_resume: dict[str, Any] = {}
+        self.raw_resume_text: str = ""
         self.prompt_hint = ""
         self.paused = False
 
-        # VAD / audio buffering parameters
+        # VAD / audio buffering parameters (tuned for low speech-to-answer latency)
         self.vad_threshold = 0.015
-        self.silence_ms_to_finalize = 1100
-        self.max_segment_seconds = 14
+        self.silence_ms_to_finalize = 750
+        self.max_segment_seconds = 12
         self.speech_buffer = bytearray()
         self.preroll_buffer = bytearray()
         self.in_speech = False
@@ -98,6 +99,7 @@ class LiveInterviewCoordinator:
                 resume = db.get(Resume, session.resume_id)
                 if resume:
                     self.structured_resume = resume.structured_data or {}
+                    self.raw_resume_text = resume.raw_text or ""
                     skills = (
                         (self.structured_resume.get("programming_languages") or [])
                         + (self.structured_resume.get("frameworks") or [])
@@ -184,9 +186,10 @@ class LiveInterviewCoordinator:
             self.last_speech_state = True
 
             seg_ms = pcm16_duration_ms(bytes(self.speech_buffer), sample_rate=self.sample_rate)
-            # Optional partial transcription every ~2.6s while interviewer keeps speaking
+            # Optional partial transcription every ~3.2s while interviewer keeps speaking
+            # (spaced slightly further apart so it doesn't compete with final utterance STT)
             now = time.monotonic()
-            if seg_ms >= 2400 and (now - self.partial_last_sent_at) >= 2.6 and not self.partial_in_flight:
+            if seg_ms >= 2800 and (now - self.partial_last_sent_at) >= 3.2 and not self.partial_in_flight:
                 if get_settings().is_ai_configured and get_settings().normalized_provider != "anthropic":
                     self.partial_last_sent_at = now
                     snapshot = bytes(self.speech_buffer)
@@ -394,6 +397,7 @@ class LiveInterviewCoordinator:
             async for delta, model in stream_interview_answer(
                 question=question_text,
                 structured_resume=self.structured_resume,
+                raw_resume_text=self.raw_resume_text,
                 answer_format=answer_format,
                 target_role=self.target_role,
                 experience_level=self.experience_level,

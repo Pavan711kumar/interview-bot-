@@ -6,10 +6,12 @@ All API calls are executed server-side using environment variables:
 Never logs or returns the full API key.
 """
 
+import asyncio
 import base64
 import json
 import logging
 import re
+import weakref
 from typing import Any, AsyncIterator
 
 import httpx
@@ -18,6 +20,27 @@ from app.config import Settings, get_settings
 from app.services.security import redact_secrets
 
 logger = logging.getLogger(__name__)
+
+_HTTP_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return a keep-alive AsyncClient scoped to the running event loop.
+
+    Reusing connections avoids repeated DNS/TCP/TLS handshakes across
+    consecutive STT -> question detect -> streaming answer calls.
+    """
+    loop = asyncio.get_running_loop()
+    client = _HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=60.0),
+        )
+        _HTTP_CLIENTS[loop] = client
+    return client
 
 SUPPORTED_PROVIDERS = {"openai", "groq", "gemini", "anthropic"}
 
@@ -206,11 +229,13 @@ async def validate_provider_configuration(settings: Settings | None = None) -> d
 
     key = cfg.ai_api_key.strip()
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        client = _get_http_client()
+        if True:
             if provider in ("openai", "groq"):
                 resp = await client.get(
                     f"{meta['base_url']}/models",
                     headers={"Authorization": f"Bearer {key}"},
+                    timeout=12.0,
                 )
                 if resp.status_code >= 400:
                     err = _map_http_error(provider, resp.status_code, resp.text)
@@ -223,6 +248,7 @@ async def validate_provider_configuration(settings: Settings | None = None) -> d
                 resp = await client.get(
                     f"{meta['base_url']}/models",
                     headers={"x-goog-api-key": key},
+                    timeout=12.0,
                 )
                 if resp.status_code >= 400:
                     err = _map_http_error(provider, resp.status_code, resp.text)
@@ -237,6 +263,7 @@ async def validate_provider_configuration(settings: Settings | None = None) -> d
                 resp = await client.get(
                     f"{meta['base_url']}/models",
                     headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                    timeout=12.0,
                 )
                 if resp.status_code >= 400:
                     err = _map_http_error(provider, resp.status_code, resp.text)
@@ -322,7 +349,8 @@ async def stream_text_completion(
     meta = PROVIDER_META[provider]
 
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+        client = _get_http_client()
+        if True:
             if provider in ("openai", "groq"):
                 headers = {
                     "Authorization": f"Bearer {key}",
@@ -510,7 +538,8 @@ async def transcribe_wav_bytes(
     iso_lang = "en" if language.startswith("en") else language
 
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+        client = _get_http_client()
+        if True:
             if provider in ("openai", "groq"):
                 url = f"{meta['base_url']}/audio/transcriptions"
                 headers = {"Authorization": f"Bearer {key}"}
@@ -518,7 +547,7 @@ async def transcribe_wav_bytes(
                 data: dict[str, str] = {"model": model, "language": iso_lang}
                 if prompt_hint:
                     data["prompt"] = prompt_hint[:200]
-                resp = await client.post(url, headers=headers, files=files, data=data)
+                resp = await client.post(url, headers=headers, files=files, data=data, timeout=30.0)
                 if resp.status_code >= 400:
                     raise _map_http_error(provider, resp.status_code, resp.text)
                 payload = resp.json()
@@ -552,7 +581,7 @@ async def transcribe_wav_bytes(
                     ],
                     "generationConfig": {"temperature": 0.0, "maxOutputTokens": 400},
                 }
-                resp = await client.post(url, headers=headers, json=body)
+                resp = await client.post(url, headers=headers, json=body, timeout=30.0)
                 if resp.status_code >= 400:
                     raise _map_http_error(provider, resp.status_code, resp.text)
                 res_data = resp.json()

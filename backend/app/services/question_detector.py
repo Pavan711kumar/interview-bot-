@@ -209,10 +209,11 @@ async def detect_question_hybrid(
     prev_qs = previous_questions or []
     rule_res = detect_question_rules(cleaned, previous_questions=prev_qs)
 
-    # Clear-cut rule results don't need an AI round-trip (minimizes latency & API cost)
+    # Clear-cut rule results don't need an AI round-trip (minimizes latency & API cost).
+    # Includes interrogative questions without '?' (confidence 0.72) so live answers start immediately.
     if not use_ai or not get_settings().is_ai_configured:
         return rule_res
-    if rule_res.is_question and rule_res.confidence >= 0.8 and rule_res.is_complete:
+    if rule_res.is_question and rule_res.confidence >= 0.72 and rule_res.is_complete:
         return rule_res
     if len(cleaned.split()) < 4 or normalize_text_for_dedup(cleaned) in _NON_QUESTION_FILLERS:
         return rule_res
@@ -246,7 +247,7 @@ async def detect_question_hybrid(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.0,
-            max_tokens=220,
+            max_tokens=140,
             json_mode=True,
         )
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, PlayCircle, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import type { AnswerFormat, InterviewSession, LanguageCode, ResumeItem, StudentProfile } from '../types';
@@ -17,6 +17,16 @@ export function InterviewSetupPage({
 }: InterviewSetupPageProps) {
   const [title, setTitle] = useState('Mock Interview Practice');
   const [resumeId, setResumeId] = useState<string>(resumes[0]?.id || '');
+  const [resumeTouched, setResumeTouched] = useState(false);
+
+  // Auto-select the latest resume when resumes load after initial mount,
+  // unless the user explicitly changed the dropdown (e.g., chose "No resume").
+  useEffect(() => {
+    if (resumeTouched) return;
+    if (!resumeId && resumes.length > 0) {
+      setResumeId(resumes[0].id);
+    }
+  }, [resumes, resumeId, resumeTouched]);
   const [targetRole, setTargetRole] = useState(activeProfile?.target_role || 'Software Engineer');
   const [interviewType, setInterviewType] = useState('Mixed (Technical + HR)');
   const [experienceLevel, setExperienceLevel] = useState(activeProfile?.experience_level || 'Fresher / Entry-Level');
@@ -97,7 +107,10 @@ export function InterviewSetupPage({
             <span className="font-semibold text-slate-700 dark:text-slate-300">Resume for Grounding</span>
             <select
               value={resumeId}
-              onChange={(e) => setResumeId(e.target.value)}
+              onChange={(e) => {
+                setResumeTouched(true);
+                setResumeId(e.target.value);
+              }}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             >
               <option value="">No resume (general answers only)</option>

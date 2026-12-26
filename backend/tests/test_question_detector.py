@@ -1,3 +1,5 @@
+import pytest
+
 from app.services.question_detector import detect_question_rules
 
 
@@ -44,3 +46,27 @@ def test_duplicate_question_suppressed():
 def test_incomplete_fragment_flagged():
     res = detect_question_rules("What is the difference between SQL and")
     assert res.is_complete is False
+
+
+@pytest.mark.asyncio
+async def test_hybrid_skips_ai_call_for_interrogative_without_qmark(monkeypatch):
+    import app.services.question_detector as qd
+    from app.config import Settings, reload_settings
+
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_API_KEY", "synthetic-test-key-123456")
+    reload_settings()
+
+    async def _fail_if_called(**_kwargs):
+        raise AssertionError("AI classifier should not run for clear interrogative questions")
+
+    monkeypatch.setattr(qd, "generate_text_complete", _fail_if_called)
+    try:
+        res = await qd.detect_question_hybrid("What is polymorphism in OOP", use_ai=True)
+        assert res.is_question is True
+        assert res.is_complete is True
+        assert res.method == "rules"
+    finally:
+        monkeypatch.delenv("AI_PROVIDER", raising=False)
+        monkeypatch.delenv("AI_API_KEY", raising=False)
+        reload_settings()

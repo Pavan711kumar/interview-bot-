@@ -289,42 +289,57 @@ async def parse_resume_structured(raw_text: str) -> tuple[dict[str, Any], str, l
         return heuristic, "heuristic_fallback", warnings
 
 
-def build_resume_context_summary(structured_data: dict[str, Any]) -> str:
-    """Compact, structured representation reused across every answer generation call."""
-    if not structured_data:
+def build_resume_context_summary(structured_data: dict[str, Any], raw_text: str = "") -> str:
+    """Compact, structured representation reused across every answer generation call.
+
+    Falls back to / supplements with raw_text when structured parsing is empty or sparse
+    (e.g. non-standard section headers or multi-column PDF layouts).
+    """
+    data = structured_data or {}
+    raw_cleaned = sanitize_untrusted_text(raw_text, max_chars=3500) if raw_text else ""
+    if not data and not raw_cleaned:
         return "No resume provided."
     lines: list[str] = []
-    if structured_data.get("name"):
-        lines.append(f"Candidate Name: {structured_data['name']}")
-    if structured_data.get("summary"):
-        lines.append(f"Summary: {structured_data['summary']}")
-    if structured_data.get("education"):
-        lines.append("Education: " + "; ".join(str(x) for x in structured_data["education"][:4]))
-    if structured_data.get("programming_languages"):
-        lines.append("Languages: " + ", ".join(str(x) for x in structured_data["programming_languages"][:20]))
-    if structured_data.get("frameworks"):
-        lines.append("Frameworks: " + ", ".join(str(x) for x in structured_data["frameworks"][:20]))
-    if structured_data.get("tools"):
-        lines.append("Tools & Platforms: " + ", ".join(str(x) for x in structured_data["tools"][:20]))
-    if structured_data.get("technical_skills"):
-        lines.append("Skills: " + ", ".join(str(x) for x in structured_data["technical_skills"][:30]))
-    projects = structured_data.get("projects") or []
+    if data.get("name"):
+        lines.append(f"Candidate Name: {data['name']}")
+    if data.get("summary"):
+        lines.append(f"Summary: {data['summary']}")
+    if data.get("education"):
+        lines.append("Education: " + "; ".join(str(x) for x in data["education"][:6]))
+    if data.get("programming_languages"):
+        lines.append("Languages: " + ", ".join(str(x) for x in data["programming_languages"][:20]))
+    if data.get("frameworks"):
+        lines.append("Frameworks: " + ", ".join(str(x) for x in data["frameworks"][:20]))
+    if data.get("tools"):
+        lines.append("Tools & Platforms: " + ", ".join(str(x) for x in data["tools"][:20]))
+    if data.get("technical_skills"):
+        lines.append("Skills: " + ", ".join(str(x) for x in data["technical_skills"][:35]))
+    projects = data.get("projects") or []
     if projects:
         lines.append("Projects:")
-        for p in projects[:6]:
+        for p in projects[:8]:
             if isinstance(p, dict):
                 title = p.get("title", "Untitled")
                 tech = ", ".join(p.get("technologies") or [])
-                details = " ".join(str(d) for d in (p.get("details") or [])[:4])
+                details = " ".join(str(d) for d in (p.get("details") or [])[:5])
                 lines.append(f"  - {title} [{tech}]: {details}".strip())
             else:
                 lines.append(f"  - {p}")
-    if structured_data.get("internships"):
-        lines.append("Internships: " + " | ".join(str(x) for x in structured_data["internships"][:6]))
-    if structured_data.get("work_experience"):
-        lines.append("Experience: " + " | ".join(str(x) for x in structured_data["work_experience"][:8]))
-    if structured_data.get("certifications"):
-        lines.append("Certifications: " + "; ".join(str(x) for x in structured_data["certifications"][:8]))
-    if structured_data.get("achievements"):
-        lines.append("Achievements: " + "; ".join(str(x) for x in structured_data["achievements"][:8]))
-    return "\n".join(lines)[:6000]
+    if data.get("internships"):
+        lines.append("Internships: " + " | ".join(str(x) for x in data["internships"][:8]))
+    if data.get("work_experience"):
+        lines.append("Experience: " + " | ".join(str(x) for x in data["work_experience"][:10]))
+    if data.get("certifications"):
+        lines.append("Certifications: " + "; ".join(str(x) for x in data["certifications"][:8]))
+    if data.get("achievements"):
+        lines.append("Achievements: " + "; ".join(str(x) for x in data["achievements"][:8]))
+
+    summary = "\n".join(lines).strip()
+    has_rich_sections = bool(projects or data.get("internships") or data.get("work_experience"))
+    # If structured parsing missed major sections (or was empty), append raw resume excerpt
+    # so the AI can still ground answers directly in the student's real resume text.
+    if raw_cleaned and (not has_rich_sections or len(summary) < 350):
+        if summary:
+            return f"{summary}\n\nAdditional Resume Text (verbatim):\n{raw_cleaned}"[:6500]
+        return f"Resume Text (verbatim):\n{raw_cleaned}"[:6500]
+    return summary[:6500] if summary else "No resume provided."
