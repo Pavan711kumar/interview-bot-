@@ -5,6 +5,8 @@ import {
   Copy,
   Edit3,
   FileText,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Radio,
@@ -57,6 +59,7 @@ export function LiveInterviewPage({
   if (!engineRef.current) engineRef.current = new IncomingAudioCaptureEngine();
   const wsRef = useRef<InterviewWsClient | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+  const answerScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [status, setStatus] = useState<LiveStatus>('waiting_permission');
   const [audioConnected, setAudioConnected] = useState(false);
@@ -81,6 +84,7 @@ export function LiveInterviewPage({
   const [editingQ, setEditingQ] = useState(false);
   const [editedQText, setEditedQText] = useState('');
   const [copied, setCopied] = useState(false);
+  const [focusAnswerOnly, setFocusAnswerOnly] = useState(false);
 
   const activeQa = qaItems.find((q) => q.id === selectedQaId) || qaItems[qaItems.length - 1] || null;
 
@@ -179,6 +183,7 @@ export function LiveInterviewPage({
           setQaItems((prev) => [...prev, item]);
           setSelectedQaId(item.id);
           setStatus('question_detected');
+          answerScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         } else if (type === 'answer_start') {
           setStatus('generating_answer');
         } else if (type === 'answer_delta') {
@@ -423,20 +428,63 @@ export function LiveInterviewPage({
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)] md:h-[calc(100vh-3rem)] gap-3">
-      {/* Top Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5">
-        <div className="flex items-center gap-3 min-w-0">
-          <StatusBadge status={status} />
-          <div className="min-w-0">
+    <div className="flex flex-col min-h-[calc(100vh-4.5rem)] lg:h-[calc(100vh-3rem)] gap-2.5 sm:gap-3">
+      {/* Top Status Bar — always keeps compact audio controls + Answer Focus toggle visible */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 sm:px-4 sm:py-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <StatusBadge status={status} compact />
+          <div className="min-w-0 hidden sm:block">
             <h1 className="text-sm font-semibold truncate">{session.title}</h1>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {session.target_role} • {session.language} • WS: {wsConnected ? 'Connected' : 'Disconnected'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3 text-xs">
-          <span className="font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+          {/* Quick audio controls visible on small/minimized windows or in Focus Answer mode */}
+          <div className={`flex items-center gap-1.5 ${focusAnswerOnly ? '' : 'lg:hidden'}`}>
+            {!audioConnected ? (
+              <button
+                onClick={handleConnectAudio}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+              >
+                <Radio className="h-3 w-3" />
+                Connect
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={handleTogglePause}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium"
+                >
+                  {paused ? <Play className="h-3 w-3 text-emerald-500" /> : <Pause className="h-3 w-3 text-amber-500" />}
+                  {paused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  onClick={() => void handleStopSession()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+                >
+                  <Square className="h-3 w-3" />
+                  Stop
+                </button>
+              </>
+            )}
+          </div>
+
+          <button
+            onClick={() => setFocusAnswerOnly((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+              focusAnswerOnly
+                ? 'border-indigo-500 bg-indigo-600 text-white'
+                : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title="Show only the AI-generated answer"
+          >
+            {focusAnswerOnly ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+            {focusAnswerOnly ? 'Show Panels' : 'Answer Only'}
+          </button>
+
+          <span className="font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded-md text-[11px]">
             {formatDuration(elapsedSec)}
           </span>
           {!aiStatus?.configured && (
@@ -468,10 +516,11 @@ export function LiveInterviewPage({
         </div>
       )}
 
-      {/* Three-Column Desktop Layout */}
-      <div className="grid flex-1 min-h-0 gap-3 lg:grid-cols-12">
-        {/* LEFT COLUMN: Audio & Session Controls */}
-        <section className="lg:col-span-3 flex flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+      {/* Answer-First Layout: On small/narrow windows AI Practice Answer renders FIRST with full height */}
+      <div className={`grid flex-1 lg:min-h-0 gap-3 ${focusAnswerOnly ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-12'}`}>
+        {/* LEFT COLUMN (Audio & Session Controls): Hidden in Answer-Only mode, 3rd on narrow screens */}
+        {!focusAnswerOnly && (
+        <section className="order-3 lg:order-1 lg:col-span-3 flex flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
           <div className="space-y-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Audio Control
@@ -587,9 +636,11 @@ export function LiveInterviewPage({
             )}
           </div>
         </section>
+        )}
 
-        {/* CENTER COLUMN: Live Transcript & Manual Fallback */}
-        <section className="lg:col-span-4 flex flex-col min-h-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        {/* CENTER COLUMN (Live Transcript): Hidden in Answer-Only mode, 2nd on narrow screens */}
+        {!focusAnswerOnly && (
+        <section className="order-2 lg:order-2 lg:col-span-3 flex flex-col min-h-[260px] lg:min-h-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Live Transcript
@@ -655,9 +706,16 @@ export function LiveInterviewPage({
             </div>
           </form>
         </section>
+        )}
 
-        {/* RIGHT COLUMN: Distraction-Free AI Answer Panel */}
-        <section className="lg:col-span-5 flex flex-col min-h-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        {/* PRIMARY PANEL: AI-Generated Answer (FIRST on narrow/minimized windows, largest on desktop) */}
+        <section
+          className={`order-1 lg:order-3 flex flex-col rounded-2xl border border-indigo-500/30 dark:border-indigo-500/30 bg-white dark:bg-slate-900 overflow-hidden shadow-sm ${
+            focusAnswerOnly
+              ? 'min-h-[calc(100vh-8rem)] lg:min-h-0'
+              : 'lg:col-span-6 min-h-[55vh] lg:min-h-0'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-4 py-2.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-300">
               <Sparkles className="h-4 w-4" />
@@ -700,7 +758,7 @@ export function LiveInterviewPage({
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div ref={answerScrollRef} className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
             {!activeQa ? (
               <div className="py-16 text-center space-y-2">
                 <Sparkles className="mx-auto h-8 w-8 text-indigo-500/40" />
